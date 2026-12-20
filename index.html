@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TokRank</title>
+<style>
+:root{color-scheme:dark;--bg:#0b121c;--panel:#131e2c;--edge:#2b3a4a;--text:#f4f8ff;--muted:#aab9c9;--green:#62ecbb}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:24px}header{display:flex;align-items:center;gap:12px;padding:0 0 24px;font-size:20px;font-weight:750}header strong{color:var(--green)}.hero{background:radial-gradient(ellipse at 95% 15%,#174139,transparent 64%),var(--panel);border:1px solid var(--edge);border-radius:24px;padding:clamp(22px,5vw,48px)}h1{font-size:clamp(32px,6vw,64px);letter-spacing:-.06em;line-height:1.03;margin:0 0 13px}p{color:var(--muted);line-height:1.5;margin:6px 0}form{margin-top:24px}label{display:block;font-weight:650;margin-bottom:8px}.form-row{display:flex;gap:8px;max-width:710px}input,button,select{font:inherit;border-radius:9px;padding:11px 14px}input{flex:1;min-width:0;background:#0a1520;color:var(--text);border:1px solid var(--edge)}button{border:0;background:var(--green);color:#05251b;font-weight:750;cursor:pointer}button:disabled{opacity:.55;cursor:default}a{color:var(--green)}#message{min-height:1.5em;margin-top:13px}.error{color:#ffb9b7}.card{display:flex;align-items:center;gap:14px;padding:18px;background:var(--panel);border:1px solid var(--edge);border-radius:14px;margin:18px 0}.card img{width:64px;height:64px;border-radius:50%;object-fit:cover}.card h2{margin:0;font-size:22px}.card .bio{white-space:pre-wrap}.rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin-top:14px}.video{border:1px solid var(--edge);border-radius:12px;background:var(--panel);overflow:hidden}.video img{display:block;width:100%;height:146px;object-fit:cover}.video div{padding:12px}.video h3{font-size:16px;overflow-wrap:anywhere;margin:0}.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.actions button{font-size:14px;padding:7px 9px}.feedback{margin:0 12px 12px}.rank{color:var(--green)}:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+details{margin-top:20px;padding:16px;border:1px solid var(--edge);border-radius:12px}summary{cursor:pointer;color:var(--green)}textarea{display:block;width:100%;margin-bottom:10px;color:var(--text);background:#0a1520;border:1px solid var(--edge);border-radius:8px;padding:9px;font:inherit}
+.batch-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:14px}.batch-controls label,.video label{display:flex;align-items:center;gap:7px;margin:0}.batch-controls input,.video label input{flex:none;width:18px;height:18px;accent-color:var(--green)}
+.ranking-head{display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:12px;margin-top:24px}.ranking-head h2{margin:0 0 3px}.view-options,.load-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.secondary,select{background:#0a1520;color:var(--text);border:1px solid var(--edge)}.view-options button[aria-pressed=true]{border-color:var(--green);color:var(--green)}.load-controls{margin:18px 0}.load-controls label{display:flex;align-items:center;gap:8px;margin:0}.batch-status{margin:6px 0}.rank-status{margin-top:12px}
+@media(max-width:480px){main{padding:15px}.form-row{flex-direction:column}}
+</style>
+</head>
+<body><main>
+<header><strong>TokRank</strong></header>
+<section class="hero">
+<h1>Vídeos mais curtidos</h1>
+<p>Veja o top 10 ou explore mais vídeos públicos de um perfil do TikTok.</p>
+<form id="search">
+<label for="profile">Link do perfil ou @usuário</label>
+<div class="form-row"><input id="profile" required placeholder="https://www.tiktok.com/@usuario" autocomplete="off"><button>Buscar</button></div>
+</form>
+<p id="message" role="status"></p>
+</section>
+<section id="results" aria-label="Resultados"></section>
+<details id="manual" hidden>
+<summary>Importar vídeos por link</summary>
+<p>Cole um link de vídeo por linha. Para informar as curtidas manualmente, acrescente uma vírgula e a contagem.</p>
+<p>Para copiar vários de uma vez, arraste <a id="copy-profile-links" draggable="true">Copiar vídeos do TikTok</a> para a barra de favoritos. Abra o perfil no TikTok, role até os vídeos desejados, clique no favorito e cole os links aqui.</p>
+<form id="manual-form">
+<label for="manual-rows">Links dos vídeos</label>
+<textarea id="manual-rows" rows="4" required placeholder="https://www.tiktok.com/@usuario/video/1234567890123456789"></textarea>
+<button>Importar para o ranking</button>
+<p id="manual-status" role="status"></p>
+</form>
+</details>
+</main>
+<script>
+const search = document.querySelector("#search");
+const input = document.querySelector("#profile");
+const submit = search.querySelector("button");
+const message = document.querySelector("#message");
+const results = document.querySelector("#results");
+const format = new Intl.NumberFormat("pt-BR");
+const base = "https://www.tiktok.com/@";
+const manual = document.querySelector("#manual");
+const manualForm = document.querySelector("#manual-form");
+const importButton = manualForm.querySelector("button");
+const manualRows = document.querySelector("#manual-rows");
+const manualStatus = document.querySelector("#manual-status");
+let currentProfile;
+let currentHandle;
+let view = "top";
+let requested = 10;
+let loadingMore = false;
+let zipBusy = false;
+const selected = new Set();
+const manualVideos = new Map();
+
+function copyProfileLinks() {
+  const profile = location.pathname.match(/^\/@([\w.]+)\/?$/i);
+  if (!["www.tiktok.com", "tiktok.com", "m.tiktok.com"].includes(location.hostname) || !profile) {
+    alert("Abra a página de um perfil no TikTok e role até os vídeos que quer importar.");
+    return;
+  }
+  const links = new Set();
+  for (const link of document.querySelectorAll('a[href*="/video/"]')) {
+    const video = link.pathname.match(/^\/@([\w.]+)\/video\/(\d{8,25})\/?$/i);
+    if (link.origin !== location.origin || video?.[1].toLowerCase() !== profile[1].toLowerCase()) continue;
+    links.add("https://www.tiktok.com/@" + profile[1] + "/video/" + video[2]);
+    if (links.size === 100) break;
+  }
+  if (!links.size) {
+    alert("Role a página do TikTok até aparecerem vídeos públicos e tente novamente.");
+    return;
+  }
+  const text = [...links].join("\n");
+  const manualCopy = () => prompt("Copie estes links e cole no TokRank.", text);
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => {
+    alert(links.size + " links copiados. Cole no TokRank.");
+  }).catch(manualCopy);
+  else manualCopy();
+}
+
+const copyLink = document.querySelector("#copy-profile-links");
+copyLink.href = "javascript:" + encodeURIComponent("(" + copyProfileLinks.toString() + ")()");
+copyLink.addEventListener("click", event => {
+  event.preventDefault();
+  manualStatus.textContent = "Arraste o link para a barra de favoritos e clique nele quando estiver no perfil do TikTok.";
+});
+
+function element(tag, text, klass) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (klass) node.className = klass;
+  return node;
+}
+
+function external(url, caption) {
+  const link = element("a", caption);
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  return link;
+}
+
+function username(value) {
+  const text = value.trim();
+  let handle = text.startsWith("@") ? text.slice(1) : "";
+  if (!handle) {
+    try {
+      const url = new URL(/^https?:\/\//i.test(text) ? text : "https://" + text);
+      if (["www.tiktok.com","tiktok.com","m.tiktok.com"].includes(url.hostname)) {
+        handle = url.pathname.match(/^\/@([\w.]+)\/?$/)?.[1] ?? "";
+      }
+    } catch {}
+  }
+  return /^(?!.*\.$)[a-z0-9_][a-z0-9_.]{0,23}$/i.test(handle) ? handle : "";
+}
+
+async function save(button, feedback, handle, ids, batch = false) {
+  button.disabled = true;
+  feedback.className = "feedback";
+  feedback.textContent = batch ? "Baixando os vídeos e preparando o ZIP…" : "Solicitando o arquivo ao TikTok…";
+  try {
+    const query = new URLSearchParams({handle});
+    for (const id of ids) query.append("id", id);
+    const response = await fetch((batch ? "/api/download-zip?" : "/api/download?") + query);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error([data.error ?? "O servidor não conseguiu concluir o download.", ...(data.failures ?? [])].join(" "));
+    }
+    const link = element("a");
+    const url = URL.createObjectURL(await response.blob());
+    link.href = url;
+    link.download = batch ? "tokrank-" + handle + ".zip" : "tiktok-" + ids[0] + ".mp4";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    const failed = Number(response.headers.get("X-TokRank-Failed"));
+    feedback.textContent = batch
+      ? response.headers.get("X-TokRank-Downloaded") + " vídeo(s) no ZIP." + (failed ? " " + failed + " falha(s). Veja falhas.txt no pacote." : "")
+      : "Arquivo enviado para os downloads do navegador.";
+  } catch (error) {
+    feedback.classList.add("error");
+    feedback.textContent = error.message;
+  } finally { button.disabled = false; }
+}
+
+async function fetchProfile(handle, limit) {
+  const response = await fetch("/api/profile?" + new URLSearchParams({ handle, limit }));
+  const profile = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(profile.error ?? "O servidor não conseguiu consultar o TikTok.");
+  return profile;
+}
+
+async function loadVideos(limit) {
+  if (loadingMore) return;
+  const handle = currentHandle;
+  const profileBefore = currentProfile;
+  view = "quantity";
+  requested = limit;
+  loadingMore = true;
+  show({ keepFocus: true });
+  try {
+    const profile = await fetchProfile(handle, limit);
+    if (currentProfile !== profileBefore) return;
+    currentProfile = profile;
+  } catch (error) {
+    if (currentProfile !== profileBefore) return;
+    currentProfile = { ...profileBefore, notice: error.message };
+  } finally {
+    if (currentHandle === handle) {
+      loadingMore = false;
+      show({ keepFocus: true });
+    }
+  }
+}
+
+function show({ keepFocus = false } = {}) {
+  if (!currentProfile) return;
+  const profile = currentProfile;
+  const focused = keepFocus ? document.activeElement?.id : "";
+  results.replaceChildren();
+  const profileUrl = base + profile.handle;
+  const info = element("div", "", "card");
+  if (profile.avatar) {
+    const image = element("img");
+    image.src = profile.avatar;
+    image.alt = "Foto de " + profile.name;
+    image.referrerPolicy = "no-referrer";
+    info.append(image);
+  }
+
+  const bio = element("div");
+  bio.append(element("h2", profile.name), element("p", "@" + profile.handle + " · " + profile.status));
+  if (profile.followers !== null) bio.append(element("p", format.format(profile.followers) + " seguidores"));
+  if (profile.bio) bio.append(element("p", profile.bio, "bio"));
+  bio.append(external(profileUrl, "Abrir perfil no TikTok"));
+  info.append(bio);
+  results.append(info);
+
+  const videosById = new Map(profile.videos.map(video => [video.id, video]));
+  for (const [id, imported] of manualVideos) {
+    const video = videosById.get(id);
+    videosById.set(id, {
+      ...imported,
+      title: video && imported.title === "Vídeo " + id ? video.title : imported.title,
+      cover: imported.cover || video?.cover || "",
+      likes: imported.likes ?? video?.likes ?? null,
+      downloadable: imported.downloadable && video?.downloadable !== false,
+    });
+  }
+  const ranked = [...videosById.values()].sort((a, b) => (b.likes ?? -1) - (a.likes ?? -1));
+  const visibleLimit = view === "top" ? 10 : view === "quantity" ? requested : ranked.length;
+  const shown = ranked.slice(0, visibleLimit);
+  const counted = ranked.filter(video => video.likes !== null).length;
+  const total = profile.total === null ? "" : " · " + format.format(profile.total) + " no perfil";
+  const heading = element("div", "", "ranking-head");
+  const title = element("div");
+  title.append(element("h2", "Ranking por curtidas"));
+  title.append(element("p", `${shown.length} exibido(s) · ${ranked.length} carregado(s) · ${counted} com curtidas disponíveis${total}`));
+  const viewControls = element("div", "", "view-options");
+  for (const [mode, label] of [["top", "Top 10"], ["all", "Todos carregados"]]) {
+    const button = element("button", label, "secondary");
+    button.id = "view-" + mode;
+    button.setAttribute("aria-pressed", String(view === mode));
+    button.addEventListener("click", () => { view = mode; show({ keepFocus: true }); });
+    viewControls.append(button);
+  }
+  heading.append(title, viewControls);
+  results.append(heading);
+
+  if (profile.hasMore || profile.videos.length > 10) {
+    const controls = element("div", "", "load-controls");
+    const quantity = element("select");
+    quantity.id = "video-quantity";
+    const amounts = new Set([10, 20, 30, 40, 50, 60, 70, 80, 90, profile.maxVideos, requested]);
+    for (const value of [...amounts].sort((a, b) => a - b)) {
+      const option = element("option", String(value));
+      option.value = value;
+      quantity.append(option);
+    }
+    quantity.value = requested;
+    quantity.disabled = loadingMore;
+    const label = element("label");
+    label.append(document.createTextNode("Quantidade"), quantity);
+    quantity.addEventListener("change", () => {
+      const limit = Number(quantity.value);
+      if (limit === 10) {
+        requested = 10;
+        view = "top";
+        show({ keepFocus: true });
+      } else if (limit <= profile.videos.length) {
+        requested = limit;
+        view = "quantity";
+        show({ keepFocus: true });
+      } else {
+        void loadVideos(limit);
+      }
+    });
+    const more = element("button", loadingMore ? "Carregando…" : "Carregar mais vídeos");
+    more.id = "load-more";
+    more.disabled = loadingMore || !profile.hasMore;
+    more.addEventListener("click", () => {
+      const next = Math.max(20, Math.ceil((profile.videos.length + 1) / 10) * 10);
+      void loadVideos(Math.min(profile.maxVideos, Math.max(requested, next)));
+    });
+    controls.append(label);
+    if (profile.hasMore || loadingMore) controls.append(more);
+    results.append(controls);
+  }
+  const rankStatus = element("p", "", "rank-status");
+  rankStatus.setAttribute("role", "status");
+  rankStatus.textContent = loadingMore ? `Buscando até ${requested} vídeos no perfil…` :
+    profile.notice || (!shown.length ? (profile.status === "Privado" ? "O perfil é privado." : "O TikTok não retornou vídeos públicos.") :
+      !profile.hasMore ? (profile.videos.length >= profile.maxVideos ? `Limite de ${profile.maxVideos} atingido.` : "Você carregou todos os vídeos disponíveis.") : "");
+  results.append(rankStatus);
+
+  const grid = element("div", "", "rows");
+  const selections = new Map();
+  const selectable = shown.filter(video => video.downloadable);
+  for (const id of selected) if (videosById.get(id)?.downloadable !== true) selected.delete(id);
+  const selectAll = element("input");
+  selectAll.type = "checkbox";
+  const selectLabel = element("label");
+  const zipButton = element("button", "Baixar ZIP");
+  const clearButton = element("button", "Limpar seleção", "secondary");
+  const batchFeedback = element("p", "", "batch-status");
+  batchFeedback.setAttribute("role", "status");
+  const maxBatch = profile.maxBatchSize;
+  selectLabel.append(selectAll, document.createTextNode(`Selecionar até ${maxBatch} da lista`));
+
+  function updateSelection() {
+    const visibleCount = selectable.filter(video => selected.has(video.id)).length;
+    const target = Math.min(selectable.length, maxBatch - (selected.size - visibleCount));
+    selectAll.checked = target > 0 && visibleCount === target;
+    selectAll.indeterminate = visibleCount > 0 && !selectAll.checked;
+    selectAll.disabled = zipBusy || target === 0;
+    zipButton.disabled = zipBusy || selected.size === 0;
+    clearButton.disabled = zipBusy || selected.size === 0;
+    zipButton.textContent = selected.size ? `Baixar ZIP (${selected.size})` : "Baixar ZIP";
+    for (const [id, box] of selections) {
+      box.checked = selected.has(id);
+      box.disabled = zipBusy || (selected.size >= maxBatch && !box.checked);
+    }
+  }
+
+  selectAll.addEventListener("change", () => {
+    for (const video of selectable) {
+      if (!selectAll.checked) selected.delete(video.id);
+      else if (selected.size < maxBatch) selected.add(video.id);
+    }
+    updateSelection();
+  });
+  clearButton.addEventListener("click", () => { selected.clear(); updateSelection(); });
+  zipButton.addEventListener("click", async () => {
+    zipBusy = true;
+    updateSelection();
+    try { await save(zipButton, batchFeedback, profile.handle, [...selected], true); }
+    finally {
+      zipBusy = false;
+      if (document.contains(zipButton)) updateSelection();
+      else if (currentProfile) show({ keepFocus: true });
+    }
+  });
+
+  let position = 0;
+  for (const video of shown) {
+    const article = element("article", "", "video");
+    if (video.cover) {
+      const image = element("img");
+      image.src = video.cover;
+      image.alt = "";
+      image.loading = "lazy";
+      image.referrerPolicy = "no-referrer";
+      article.append(image);
+    }
+    const body = element("div");
+    if (video.likes !== null) body.append(element("p", "#" + ++position + " · " + format.format(video.likes) + " curtidas", "rank"));
+    else body.append(element("p", "Curtidas indisponíveis"));
+    body.append(element("h3", video.title));
+    const actions = element("p", "", "actions");
+    actions.append(external(profileUrl + "/video/" + video.id, "Abrir no TikTok"));
+    const feedback = element("p", "", "feedback");
+    feedback.setAttribute("role", "status");
+    if (video.downloadable) {
+      const button = element("button", "Baixar MP4");
+      button.addEventListener("click", () => save(button, feedback, profile.handle, [video.id]));
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.setAttribute("aria-label", "Incluir no ZIP: " + video.title);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) selected.add(video.id);
+        else selected.delete(video.id);
+        updateSelection();
+      });
+      selections.set(video.id, checkbox);
+      const label = element("label");
+      label.append(checkbox, document.createTextNode("Incluir no ZIP"));
+      actions.append(button, label);
+    }
+    body.append(actions);
+    article.append(body, feedback);
+    grid.append(article);
+  }
+  if (selectable.length || selected.size) {
+    const controls = element("div", "", "batch-controls");
+    controls.append(selectLabel, zipButton, clearButton);
+    results.append(controls, batchFeedback);
+    updateSelection();
+  }
+  results.append(grid);
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+}
+
+search.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (submit.disabled || loadingMore || importButton.disabled) return;
+  const handle = username(input.value);
+  if (!handle) {
+    message.className = "error";
+    message.textContent = "Use o link completo de um perfil ou digite @usuario.";
+    return;
+  }
+  submit.disabled = true;
+  message.className = "";
+  message.textContent = "Consultando o perfil e as curtidas dos vídeos…";
+  results.replaceChildren();
+  currentProfile = null;
+  currentHandle = handle;
+  view = "top";
+  requested = 10;
+  selected.clear();
+  manualVideos.clear();
+  manual.hidden = true;
+  manualRows.value = "";
+  manualStatus.textContent = "";
+  try {
+    currentProfile = await fetchProfile(handle, requested);
+    show();
+    message.textContent = "";
+  } catch (error) {
+    message.className = "error";
+    message.textContent = error.message;
+    results.append(external(base + handle, "Abrir perfil no TikTok"));
+  } finally { submit.disabled = false; manual.hidden = false; }
+});
+
+manualForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (importButton.disabled || !currentHandle) return;
+  const added = new Map();
+  const lines = manualRows.value.trim().split(/\r?\n/).filter(line => line.trim());
+  if (!lines.length || lines.length > 100) {
+    manualStatus.textContent = "Cole de 1 a 100 links por vez.";
+    return;
+  }
+  for (const [index, line] of lines.entries()) {
+    const [url, count, extra] = line.split(",").map(field => field.trim());
+    const parts = url.match(/^https:\/\/(?:www\.|m\.)?tiktok\.com\/@([\w.]+)\/video\/(\d{8,25})\/?(?:[?#][^\s]*)?$/i);
+    if (!parts || parts[1].toLowerCase() !== currentHandle.toLowerCase() || extra !== undefined ||
+        (count !== undefined && (!/^\d+$/.test(count) || !Number.isSafeInteger(Number(count))))) {
+      manualStatus.textContent = "Linha " + (index + 1) + ": use o link completo de um vídeo deste perfil.";
+      return;
+    }
+    const id = parts[2];
+    const known = manualVideos.get(id) ?? currentProfile?.videos.find(video => video.id === id);
+    added.set(id, {
+      ...{ id, title: "Vídeo " + id, cover: "", likes: null, downloadable: true },
+      ...known,
+      ...added.get(id),
+      ...(count === undefined ? {} : { likes: Number(count) }),
+    });
+  }
+
+  importButton.disabled = true;
+  submit.disabled = true;
+  let unavailable = 0;
+  try {
+    const unresolved = [...added].filter(([, video]) => video.likes === null).map(([id]) => id);
+    for (let i = 0; i < unresolved.length; i += 20) {
+      manualStatus.textContent = `Consultando curtidas (${Math.min(i + 20, unresolved.length)} de ${unresolved.length})…`;
+      const query = new URLSearchParams({ handle: currentHandle });
+      const ids = unresolved.slice(i, i + 20);
+      for (const id of ids) query.append("id", id);
+      try {
+        const response = await fetch("/api/videos?" + query);
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        for (const video of data.videos) {
+          if (video.likes === null) unavailable++;
+          added.set(video.id, video);
+        }
+      } catch { unavailable += ids.length; }
+    }
+    for (const [id, video] of added) manualVideos.set(id, video);
+    currentProfile ??= {
+      handle: currentHandle, status: "Status indisponível", name: currentHandle, followers: null,
+      total: null, videos: [], maxBatchSize: 20, maxVideos: 100, hasMore: true,
+    };
+    view = "all";
+    show();
+    manualStatus.textContent = `${added.size} vídeo(s) incluído(s) no ranking.` +
+      (unavailable ? ` Curtidas indisponíveis em ${unavailable} vídeo(s).` : "");
+  } finally {
+    importButton.disabled = false;
+    submit.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

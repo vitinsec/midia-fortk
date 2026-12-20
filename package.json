@@ -1,0 +1,15 @@
+{
+  "name": "tokrank",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Ranking de vídeos públicos do TikTok por curtidas.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node servidor.mjs",
+    "check": "node --check servidor.mjs && node --check tiktok.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.0"
+  }
+}
